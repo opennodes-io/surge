@@ -14,8 +14,11 @@ interface ToolCallData {
   status: 'pending' | 'approval' | 'running' | 'success' | 'error';
   result?: any;
   durationMs?: number;
-  /** With status 'approval': what the card asks about. */
-  approval?: { risk: 'action' | 'script'; scope: string; remembers: boolean };
+  /**
+   * With status 'approval': what the card asks about. target: for a call that names its element by
+   * ref, that element as the page showed it when the card opened ("button \"Buy\" [e12]").
+   */
+  approval?: { risk: 'action' | 'script'; scope: string; remembers: boolean; target?: string };
 }
 
 interface McpToolCallBlockProps {
@@ -122,6 +125,7 @@ const TOOL_LABELS: Record<string, string> = {
   // Browser (page tools)
   getPageContent: 'Read the page',
   getPageMetadata: 'Looked at the page details',
+  snapshot: "Listed the page's controls",
   navigateTo: 'Opened a page',
   clickElement: 'Clicked',
   fillInput: 'Typed into a field',
@@ -175,11 +179,17 @@ function describeCall(data: ToolCallData): { label: string; detail?: string } {
     case 'navigateTo': return { label, detail: hostOf(args.url) };
     case 'getPageContent':
       return { label, detail: data.status === 'success' ? `${extractText(data.result).length.toLocaleString()} characters` : undefined };
+    case 'snapshot': {
+      if (data.status !== 'success') return { label };
+      // The snapshot's second line: "12 interactive elements." or "The first 150 of 212 interactive elements …".
+      const m = /(?:The first (\d+) of )?(\d+) interactive elements/.exec(extractText(data.result));
+      return { label, detail: m ? (m[1] ? `${m[1]} of ${m[2]} elements` : `${m[2]} elements`) : undefined };
+    }
     case 'clickElement': case 'fillInput': case 'hoverElement': case 'getElementText':
     case 'checkElement': case 'selectOption': case 'waitForSelector': case 'getElementAttribute':
-      return { label, detail: args.selector };
+      return { label, detail: args.ref || args.selector };
     case 'pressKey': return { label, detail: args.key };
-    case 'scrollPage': return { label, detail: args.direction || args.selector };
+    case 'scrollPage': return { label, detail: args.direction || args.ref || args.selector };
     case 'callMcpBTool': return { label, detail: args.toolName };
     case 'bookmark_search': case 'history_search': return { label, detail: args.query };
     case 'collectFeed': {

@@ -99,7 +99,11 @@ export function registerIpcHandlers(secretStore: SecretStore, getBrowserView: ()
   registerChannelHandlers();
 
   // ── Surge hub: a local MCP server other AI apps can use (off by default); its actions ask first ──
-  registerHubHandlers(mcpManager, settingsService, secretStore, { pageOrigin: () => browserService.pageOrigin(), appUi: getAppUi });
+  registerHubHandlers(mcpManager, settingsService, secretStore, {
+    pageOrigin: () => browserService.pageOrigin(),
+    approvalTarget: (args) => browserService.approvalTarget(args),
+    appUi: getAppUi,
+  });
 
   // Copy text for the renderer (its sandbox has no reliable clipboard access).
   ipcMain.handle('clipboard:writeText', async (_e, text: string) => { await clipboard.writeText(String(text ?? '')); return true; });
@@ -212,24 +216,28 @@ export function registerIpcHandlers(secretStore: SecretStore, getBrowserView: ()
           if (serverId === 'bookmarks') return { key: 'bookmarks', label: 'your bookmarks and history' };
           return { key: `server:${serverId}`, label: serverOf(serverId)?.name ?? serverId };
         },
-        ask: (req) => new Promise<boolean>((resolve) => {
-          if (sender.isDestroyed()) return resolve(false);
-          const gone = () => done(false);
-          const done = (allow: boolean) => {
-            clearTimeout(timer);
-            sender.removeListener('destroyed', gone);
-            pendingApprovals.delete(req.id);
-            resolve(allow);
-          };
-          const timer = setTimeout(gone, APPROVAL_TIMEOUT_MS);
-          pendingApprovals.set(req.id, done);
-          sender.once('destroyed', gone);
-          const name = callNames.get(req.id) ?? `${req.serverId}__${req.toolName}`;
-          sender.send('mcp:toolCall', {
-            id: req.id, name, ...toolLabels(name), status: 'approval', args: req.args,
-            approval: { risk: req.risk, scope: req.scope.label, remembers: req.remembers },
+        ask: async (req) => {
+          // A call that names its element by ref: the card shows that element as the page has it now.
+          const target = req.serverId === 'browser' ? await browserService.approvalTarget(req.args) : undefined;
+          return new Promise<boolean>((resolve) => {
+            if (sender.isDestroyed()) return resolve(false);
+            const gone = () => done(false);
+            const done = (allow: boolean) => {
+              clearTimeout(timer);
+              sender.removeListener('destroyed', gone);
+              pendingApprovals.delete(req.id);
+              resolve(allow);
+            };
+            const timer = setTimeout(gone, APPROVAL_TIMEOUT_MS);
+            pendingApprovals.set(req.id, done);
+            sender.once('destroyed', gone);
+            const name = callNames.get(req.id) ?? `${req.serverId}__${req.toolName}`;
+            sender.send('mcp:toolCall', {
+              id: req.id, name, ...toolLabels(name), status: 'approval', args: req.args,
+              approval: { risk: req.risk, scope: req.scope.label, remembers: req.remembers, ...(target ? { target } : {}) },
+            });
           });
-        }),
+        },
       });
       const callNames = new Map<string, string>();
       const gatedExecute = async (tc: PendingToolCall): Promise<ToolExecutionResult> => {

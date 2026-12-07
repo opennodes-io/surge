@@ -435,6 +435,34 @@ Verification for MCP discovery and stdio servers:
         - a real chat;
         - the browser view's page tools, which were checked on the packaged copy above.
     - Node's `[DEP0040]` punycode warning at startup isn't from Electron 45. It comes from `openai` 4 → `node-fetch` 2 → `whatwg-url` 5 → `tr46` 0.0.3, which is bundled into `main.js`, and 0.1.7's `app.asar` has the same `require("punycode")`. It goes away with openai 5, which uses the built-in `fetch`.
+- **Page tools: markdown and element refs** (2026-12-07, branch `feat/page-markdown-and-refs`; `page-scripts.ts`, `browser-service.ts`). Items 1 and 2 of the Obscura assessment, whose advice is to port its agent features onto Surge's own Chromium rather than embed Obscura.
+  - **Isolated world.** The markdown reader, the snapshot and everything done by ref run through `executeJavaScriptInIsolatedWorld(PAGE_WORLD_ID = 1077, …)`. The page can't see or alter the ref table there, and its own overrides (a React value tracker, a patched setter) don't apply. Calls by CSS selector still run in the page's world, as before.
+  - **`getPageContent` returns markdown** by default. `format: 'text'` keeps the old plain-text reader, which `agents.ts` asks for.
+    - It reads `main` / `[role=main]` when that holds 200+ characters, else the body. It skips `nav`, the page's header and footer (an article's own are kept), hidden elements (`checkVisibility`) and form controls, and it walks open shadow roots and slots.
+    - Same-site links keep only their path, and a link within the page is just `#fragment`.
+    - Tables with headers become pipe tables, without empty rows. Headerless tables that are nested, hold a table or have one row, and `role=presentation` tables, are read row by row (Hacker News).
+    - It cuts at `maxLength` with a note saying how to read more.
+  - **`browser__snapshot`** (a read, in `READ_ONLY_TOOLS`) lists links, buttons, fields and other controls under the page's headings, as `[e12] button "Place order"`, with their state (value, checked, options, disabled…).
+    - Passwords show as `value=(hidden)`.
+    - Hidden, `aria-hidden` and `inert` elements are left out. Frames are named, not entered.
+  - **Refs.** `clickElement`, `fillInput`, `selectOption`, `checkElement`, `hoverElement`, `getElementText`, `getElementAttribute`, `scrollPage` and `pressKey` take `ref` or `selector`.
+    - Refs live in a `WeakMap` / `WeakRef` table in the isolated world, so an element keeps its ref across snapshots.
+    - Numbers are never reused, even across pages. `BrowserService.refSeq` holds the highest one handed out, and each page's table starts above it. If numbering restarted at `e1` on each page, a model reusing a ref from an earlier page's snapshot would act on whatever the new page numbered the same, and on an allowed site no card would catch it.
+    - A ref whose element has left the page, or any ref from another page, returns an error asking for a new snapshot. It never acts on another element.
+    - `fillInput` also types into contenteditable elements (`insertText`). `checkElement` also handles ARIA checkboxes and switches.
+  - **Approval cards** name a ref's element as the page has it when the card opens (`approvalTarget`, capped at 2 s), in the chat and on hub cards.
+  - **Fixed in passing: tool arguments could run as page code.** Number and boolean arguments were pasted into page scripts. So a read such as `getPageContent {maxLength: "0); fetch(…)"}` ran script without the approval a script needs, including from another app through the hub. `int` / `bool` / `str` in `browser-service.ts` now coerce numbers and booleans, and strings go in through `JSON.stringify` as before.
+  - The browser tool definitions grew from 7.8k to 9.0k characters (about 320 tokens per turn with a page open; see *Heavy prompts*).
+  - **Tested:**
+    - `verify-page-tools.ts`: 71 checks. It runs `BrowserService` unchanged against a small fake DOM, with two `vm` contexts standing in for the page and the isolated world.
+      - String arguments to every element tool, `getLinks`, `waitForSelector`, `getTableData` and `callMcpBTool` get breakout payloads (each quote kind, `${}`, U+2028, `</script>`). Every script built must still compile, and nothing may run.
+      - With the coercion removed, the number and boolean injection checks fail. With per-page ref numbering restored, the cross-page ref checks fail.
+    - Real Chromium (Electron 45, a hidden window, a scratch script that isn't committed): 36 checks on local fixtures. Among them:
+      - refs survive between calls, are gone after a reload, and a ref from an earlier page names nothing on the next one after it is snapshotted;
+      - a ref table planted by the page is ignored, and a page-world value setter is bypassed;
+      - the string payloads run nothing.
+    - Also read by eye on Wikipedia and Hacker News, where the markdown and the snapshot each took under 10 ms.
+  - **Open:** `getFormFields` still returns password values.
 - **Social channels** (`apps/desktop/src/main/services/channels.ts`, `ChannelsPanel.tsx`): Instagram, TikTok, X, Facebook, YouTube, LinkedIn and Reddit, read in the embedded browser with the user's own sign-in (default session cookies).
   - "Signed in" means the site's session cookie is present (`sessionid`, `auth_token`, `c_user`, `LOGIN_INFO`, `li_at`, `reddit_session`). Sign out clears the domain's cookies.
   - **Summarize my feed** opens the feed and asks the chat to use `browser__collectFeed`. The tool waits up to 8s for posts, scrolls ≤ 8 screens, collects the outermost post elements (`article`, `[role=article]`, tweets, `ytd-*-renderer`, `shreddit-post`, LinkedIn and TikTok feed items), dedupes them, and returns text plus permalink.
@@ -547,6 +575,8 @@ Verification for MCP discovery and stdio servers:
    - Approvals follow-ups, if wanted: a Settings list to review or forget allowed sites (chat and hub), and asking before opening a page with a query string to a new site after untrusted text was read (the exfiltration limit in "Actions ask first").
    - Private mode LAN pins: a `private.pins` setting passed to the router's `pins` option, with a field in Settings → Private mode. Router 0.1.27 gives Auto (private) and mDNS only pinned nodes. Get a node's key with `npx @opennodes/ollama-router --show-pin <origin>` on its own machine.
    - Hub: per-app identity. All apps share one token today, so the card can't name the app and an Allow covers them all. Per-app tokens would fix both.
+   - Page tools, items 3–7 of the Obscura assessment, in its order: screenshot and PDF, waits and form helpers, console and network logs, agent tabs, optional tracker blocking. Items 1 and 2 are in "Page tools: markdown and element refs". Never its stealth layer.
+   - `getFormFields` returns password values; show them as hidden, as the snapshot does.
    - Fetch keyed hosts' offerings directly, so Auto and the suggestions see more than the top-40 listing.
    - Extend private mode to MCP servers (local-only) if the product wants "nothing leaves the machine" to cover tools.
    - Add a mobile subpath for the platform-agnostic `onp/` modules.
