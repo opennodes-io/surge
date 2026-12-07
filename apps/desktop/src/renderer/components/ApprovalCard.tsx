@@ -21,22 +21,25 @@ const clip = (s: unknown, n = 200) => {
 /** What the call would do, in words, with the details the user needs to decide. */
 function describe(data: ToolCallData): { title: string; details: Array<[string, string]>; code?: string } {
   const a = (data.args ?? {}) as Record<string, any>;
+  // The element: by ref, as main read it from the page when the card opened; else the CSS selector.
+  const el = data.approval?.target || a.ref || a.selector;
+  const element = clip(el);
   switch (data.toolName) {
-    case 'clickElement': return { title: 'Click', details: [['Element', clip(a.selector)]] };
+    case 'clickElement': return { title: 'Click', details: [['Element', element]] };
     case 'fillInput': return {
       title: a.submit ? 'Type and submit' : 'Type into a field',
-      details: [['Field', clip(a.selector)], ['Text', `“${clip(a.value)}”`]],
+      details: [['Field', element], ['Text', `“${clip(a.value)}”`]],
     };
-    case 'selectOption': return { title: 'Choose an option', details: [['Field', clip(a.selector)], ['Option', clip(a.value)]] };
-    case 'checkElement': return { title: a.checked === false ? 'Untick a box' : 'Tick a box', details: [['Element', clip(a.selector)]] };
+    case 'selectOption': return { title: 'Choose an option', details: [['Field', element], ['Option', clip(a.value)]] };
+    case 'checkElement': return { title: a.checked === false ? 'Untick a box' : 'Tick a box', details: [['Element', element]] };
     case 'pressKey': return {
       title: `Press ${[...(Array.isArray(a.modifiers) ? a.modifiers : []), a.key].filter(Boolean).join('+') || 'a key'}`,
-      details: a.selector ? [['In', clip(a.selector)]] : [],
+      details: el ? [['In', element]] : [],
     };
     // Moving around asks only when another app drives the browser through the Surge hub.
     case 'navigateTo': return { title: 'Open a page', details: [['Address', clip(a.url)]] };
-    case 'scrollPage': return { title: 'Scroll the page', details: a.selector ? [['To', clip(a.selector)]] : [] };
-    case 'hoverElement': return { title: 'Point at an element', details: [['Element', clip(a.selector)]] };
+    case 'scrollPage': return { title: 'Scroll the page', details: el ? [['To', element]] : [] };
+    case 'hoverElement': return { title: 'Point at an element', details: [['Element', element]] };
     case 'waitForNavigation': return { title: 'Wait for the page to load', details: [] };
     case 'callMcpBTool': return { title: `Use the site's tool “${clip(a.toolName, 60)}”`, details: [['With', clip(a.args ?? {})]] };
     case 'evaluateScript': return { title: 'Run a script', details: [], code: clip(a.script, 1200) };

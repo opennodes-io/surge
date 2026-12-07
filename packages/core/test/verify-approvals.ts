@@ -8,7 +8,7 @@ const check = (name: string, ok: boolean, extra?: string) => checks.push([name, 
 // 1) Risk: reads run, actions ask, scripts always ask.
 const risks = (serverId: string, names: string[]) => names.map((n) => toolRisk(serverId, n)).join();
 check('page reads and moving around run freely',
-  risks('browser', ['getPageContent', 'getLinks', 'getFormFields', 'collectFeed', 'navigateTo', 'scrollPage', 'hoverElement', 'waitForNavigation']) === Array(8).fill('read').join());
+  risks('browser', ['getPageContent', 'snapshot', 'getLinks', 'getFormFields', 'collectFeed', 'navigateTo', 'scrollPage', 'hoverElement', 'waitForNavigation']) === Array(9).fill('read').join());
 check('clicking, typing, choosing, ticking, keys and site tools are actions',
   risks('browser', ['clickElement', 'fillInput', 'selectOption', 'checkElement', 'pressKey', 'callMcpBTool']) === Array(6).fill('action').join());
 check('a script on the page is its own risk', toolRisk('browser', 'evaluateScript') === 'script');

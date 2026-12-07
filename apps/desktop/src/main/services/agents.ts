@@ -67,7 +67,7 @@ export function registerAgentHandlers(
     const meta = safeParse(await browserService.executeTool('getPageMetadata', {}).catch(() => ''));
     const forms = safeParse(await browserService.executeTool('getFormFields', {}).catch(() => ''));
     const links = safeParse(await browserService.executeTool('getLinks', {}).catch(() => ''));
-    const textRaw = await browserService.executeTool('getPageContent', {}).catch(() => '');
+    const textRaw = await browserService.executeTool('getPageContent', { format: 'text' }).catch(() => '');
     return {
       url,
       domain,

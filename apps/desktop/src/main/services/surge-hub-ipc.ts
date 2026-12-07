@@ -17,6 +17,8 @@ export const hubApprovalsWaiting = (): boolean => pending.size > 0;
 export interface HubUi {
   /** The open page's origin, for the site an action acts on. */
   pageOrigin: () => string | null;
+  /** For a browser call that names its element by ref: that element as the page shows it now, for the card. */
+  approvalTarget: (args: unknown) => Promise<string | undefined>;
   /** The window and the app UI's contents, where the card is drawn. */
   appUi: () => { window: BaseWindow | null; contents: WebContents | null };
 }
@@ -27,39 +29,43 @@ export function registerHubHandlers(mcp: McpManager, settings: SettingsService, 
     version: app.getVersion(),
     pageOrigin: ui.pageOrigin,
     // The same Allow / Deny card as the chat, drawn over whatever the window shows.
-    ask: (req, signal) => new Promise<HubAnswer>((resolve) => {
-      const { window, contents } = ui.appUi();
-      if (!contents || contents.isDestroyed()) return resolve('no-answer');
-      let settled = false;
-      const done = (answer: HubAnswer) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        signal.removeEventListener('abort', cancelled);
-        contents.removeListener('destroyed', unanswered);
-        pending.delete(req.id);
-        if (!contents.isDestroyed()) contents.send('hub:approvalDone', req.id);
-        resolve(answer);
-      };
-      const cancelled = () => done('cancelled');
-      const unanswered = () => done('no-answer');
-      const timer = setTimeout(unanswered, APPROVAL_TIMEOUT_MS);
-      if (signal.aborted) return done('cancelled');
-      signal.addEventListener('abort', cancelled, { once: true });
-      contents.once('destroyed', unanswered);
-      pending.set(req.id, (allow) => done(allow ? 'allow' : 'deny'));
-      // The card needs the window: bring it back from the tray or the taskbar.
-      if (window && !window.isDestroyed()) {
-        if (window.isMinimized()) window.restore();
-        window.show();
-      }
-      const server = mcp.getConnectedServers().find((s) => s.id === req.serverId);
-      contents.send('hub:approval', {
-        id: req.id, name: `${req.serverId}__${req.toolName}`, serverId: req.serverId, serverName: server?.name ?? req.serverId,
-        toolName: req.toolName, status: 'approval', args: req.args,
-        approval: { risk: req.risk, scope: req.scope.label, remembers: req.remembers },
+    ask: async (req, signal) => {
+      // A call that names its element by ref: the card shows that element as the page has it now.
+      const target = req.serverId === 'browser' ? await ui.approvalTarget(req.args) : undefined;
+      return new Promise<HubAnswer>((resolve) => {
+        const { window, contents } = ui.appUi();
+        if (!contents || contents.isDestroyed()) return resolve('no-answer');
+        let settled = false;
+        const done = (answer: HubAnswer) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          signal.removeEventListener('abort', cancelled);
+          contents.removeListener('destroyed', unanswered);
+          pending.delete(req.id);
+          if (!contents.isDestroyed()) contents.send('hub:approvalDone', req.id);
+          resolve(answer);
+        };
+        const cancelled = () => done('cancelled');
+        const unanswered = () => done('no-answer');
+        const timer = setTimeout(unanswered, APPROVAL_TIMEOUT_MS);
+        if (signal.aborted) return done('cancelled');
+        signal.addEventListener('abort', cancelled, { once: true });
+        contents.once('destroyed', unanswered);
+        pending.set(req.id, (allow) => done(allow ? 'allow' : 'deny'));
+        // The card needs the window: bring it back from the tray or the taskbar.
+        if (window && !window.isDestroyed()) {
+          if (window.isMinimized()) window.restore();
+          window.show();
+        }
+        const server = mcp.getConnectedServers().find((s) => s.id === req.serverId);
+        contents.send('hub:approval', {
+          id: req.id, name: `${req.serverId}__${req.toolName}`, serverId: req.serverId, serverName: server?.name ?? req.serverId,
+          toolName: req.toolName, status: 'approval', args: req.args,
+          approval: { risk: req.risk, scope: req.scope.label, remembers: req.remembers, ...(target ? { target } : {}) },
+        });
       });
-    }),
+    },
     log: (entry) => {
       getStore()
         .then((store) => store.hubCalls.record(entry))
